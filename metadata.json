@@ -1,0 +1,7 @@
+{
+  "name": "Code-Bhasha: Bharat's Vernacular Coding Tutor",
+  "description": "An AI-powered coding tutor for Indian students, teaching complex concepts through cultural analogies and regional languages (Hinglish/Vernacular).",
+  "requestFramePermissions": [
+    "camera"
+  ]
+}
