@@ -1,98 +1,122 @@
-import { GoogleGenerativeAI } from "@google/generative-ai";
 import { SYSTEM_INSTRUCTION } from "../constants";
 
 const config = {
-  gemini: import.meta.env.VITE_GEMINI_API_KEY || '',
   groq: import.meta.env.VITE_GROQ_API_KEY || '',
   deepseek: import.meta.env.VITE_DEEPSEEK_API_KEY || '',
   tavily: import.meta.env.VITE_TAVILY_API_KEY || '',
 };
 
-// Helper for Layer 3: Web Search (with Error Catching)
+// Layer 3: Web Search (Tavily)
 const searchWeb = async (query: string) => {
-  if (!config.tavily) return "Search unavailable.";
-  try {
-    const res = await fetch("https://api.tavily.com/search", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ api_key: config.tavily, query, search_depth: "basic", max_results: 3 })
-    });
-    const data = await res.json();
-    return data.results?.map((r: any) => `Source: ${r.title}\nInfo: ${r.content}`).join('\n\n') || "";
-  } catch (e) { return "Web search failed."; }
+  if (!config.tavily) throw new Error("API Key Missing");
+  const res = await fetch("https://api.tavily.com/search", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ api_key: config.tavily, query, search_depth: "basic", max_results: 3 })
+  });
+  if (!res.ok) throw new Error("Limit Reached");
+  const data = await res.json();
+  return data.results?.map((r: any) => `Source: ${r.title}\nInfo: ${r.content}`).join('\n\n') || "";
 };
 
-// Helper for Layer 2: DeepSeek Logic (with Error Catching)
+// Layer 2: DeepSeek Logic
 const getDeepSeekLogic = async (prompt: string) => {
-  if (!config.deepseek) return "Logic worker offline.";
+  if (!config.deepseek) throw new Error("API Key Missing");
+  const res = await fetch("https://api.deepseek.com/chat/completions", {
+    method: "POST",
+    headers: { "Authorization": `Bearer ${config.deepseek}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model: "deepseek-reasoner",
+      messages: [{ role: "user", content: `Explain logic for: ${prompt}` }]
+    })
+  });
+  if (res.status === 402) throw new Error("No Credits");
+  if (!res.ok) throw new Error("Offline");
+  const data = await res.json();
+  return data.choices[0].message.content;
+};
+
+// Inside services/ai.ts
+/**
+ * MASTER JUDGE: Groq (Llama 3.3 70B)
+ * This function orchestrates specialized agents and returns both the answer 
+ * and the real-time health status of the workers.
+ */
+export const generateBhashaResponse = async (
+  prompt: string,
+  history: { role: string, content: string }[]
+) => {
+  // Initialize status tracking for the UI
+  const currentStatus = {
+    groq: "Active",
+    deepseek: "Active",
+    tavily: "Active",
+    waitTime: 0
+  };
+
   try {
-    const res = await fetch("https://api.deepseek.com/chat/completions", {
+    // 1. Parallel Execution: Run reasoning and search agents simultaneously
+    const [logicWorker, searchData] = await Promise.all([
+      getDeepSeekLogic(prompt).catch((e) => {
+        // If DeepSeek fails (e.g., 402 No Credits), update status and suggest wait
+        currentStatus.deepseek = `Offline (${e.message || "Error"})`;
+        currentStatus.waitTime = 60; 
+        return "Worker Busy - Using Master knowledge.";
+      }),
+      prompt.length > 20 ? searchWeb(prompt).catch((e) => {
+        // If Tavily fails (e.g., Limit Reached), update status and suggest wait
+        currentStatus.tavily = `Offline (${e.message || "Limit"})`;
+        currentStatus.waitTime = Math.max(currentStatus.waitTime, 30);
+        return "Search Busy - Using internal training data.";
+      }) : Promise.resolve("No search needed for short query.")
+    ]);
+
+    // 2. Synthesize Context: Combine worker outputs for the Master Judge
+    const combinedContext = `WORKER_LOGIC: ${logicWorker}\nGROUND_TRUTH: ${searchData}\n\nUSER_QUERY: ${prompt}`;
+
+    // 3. Master Judge Call: Use Groq for the final Hinglish response
+    const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
       method: "POST",
-      headers: { "Authorization": `Bearer ${config.deepseek}`, "Content-Type": "application/json" },
+      headers: {
+        "Authorization": `Bearer ${config.groq}`,
+        "Content-Type": "application/json"
+      },
       body: JSON.stringify({
-        model: "deepseek-reasoner",
-        messages: [{ role: "user", content: `Explain logic for: ${prompt}` }]
+        model: "llama-3.3-70b-versatile",
+        messages: [
+          { role: "system", content: SYSTEM_INSTRUCTION },
+          ...history,
+          { role: "user", content: combinedContext }
+        ],
+        temperature: 0.7,
+        max_tokens: 4096
       })
     });
 
-    if (res.status === 402) return "DeepSeek Worker is on strike (Payment Required). Using Master knowledge.";
-
-    const data = await res.json();
-    return data.choices[0].message.content;
-  } catch (e) { return "Reasoning worker failed."; }
-};
-
-export const generateBhashaResponse = async (
-  prompt: string,
-  history: { role: 'user' | 'model', content: string }[],
-  image?: string
-) => {
-  try {
-    // Ensuring genAI is initialized within the scope
-    const genAI = new GoogleGenerativeAI(config.gemini);
-
-    /**
-     * FIX: Using the most robust model identifier for the v1beta endpoint.
-     * 'gemini-1.5-flash-latest' is designed to be the fallback for all v1beta calls.
-     */
-    const model = genAI.getGenerativeModel({ 
-      model: "gemini-2.0-flash-exp", 
-      systemInstruction: SYSTEM_INSTRUCTION 
-    });
-
-    // Parallel Execution of specialized agents
-    const [logicWorker, searchData] = await Promise.all([
-      getDeepSeekLogic(prompt).catch(() => "Worker Busy"),
-      prompt.length > 20 ? searchWeb(prompt).catch(() => "Search Busy") : Promise.resolve("No search needed")
-    ]);
-
-    /**
-     * Formatting history to SDK standards
-     */
-    const formattedHistory = history.map(h => ({
-      role: h.role,
-      parts: [{ text: h.content }]
-    }));
-
-    const chat = model.startChat({ 
-      history: formattedHistory 
-    });
-
-    const messageParts: any[] = [
-      { text: `WORKER_LOGIC: ${logicWorker}\nGROUND_TRUTH: ${searchData}\n\nUSER_QUERY: ${prompt}` }
-    ];
-
-    if (image) {
-      messageParts.push({
-        inlineData: { mimeType: 'image/jpeg', data: image.split(',')[1] }
-      });
+    // 4. Handle API Failures
+    if (!response.ok) {
+      currentStatus.groq = "Offline (API Error)";
+      const errorData = await response.json();
+      throw new Error(errorData.error?.message || "Groq API Error");
     }
 
-    const result = await chat.sendMessage(messageParts);
-    return result.response.text();
+    /**
+     * FIX: Define 'result' by parsing the response body.
+     * This prevents the "Cannot find name 'result'" TypeScript error.
+     */
+    const result = await response.json();
+
+    // 5. Return content and the health status to update the UI badges
+    return {
+      content: result.choices[0].message.content,
+      status: currentStatus
+    };
+
   } catch (error: any) {
     console.error("Master Judge Error:", error);
-    // Returning the exact error so you can see it in the UI
-    return `Bhai, logic mein error hai: ${error.message || 'Check your .env'}`;
+    return {
+      content: `Bhai, logic mein error hai: ${error.message || 'Check .env'}`,
+      status: { ...currentStatus, groq: "Offline", waitTime: 45 }
+    };
   }
 };
