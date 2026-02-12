@@ -1,10 +1,9 @@
-
 export interface Message {
   id: string;
   role: 'user' | 'assistant';
   content: string;
   timestamp: number;
-  image?: string;
+  image?: string; // Base64 dataURL string
 }
 
 export interface Topic {
@@ -13,10 +12,4 @@ export interface Topic {
   description: string;
   analogy: string;
   language: 'Python' | 'Java' | 'JavaScript' | 'C++';
-}
-
-export interface ChatState {
-  messages: Message[];
-  isLoading: boolean;
-  currentLanguage: string;
 }
