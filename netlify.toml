@@ -1,0 +1,13 @@
+[build]
+  # This tells Netlify your code is in the root folder
+  base = "" 
+  # This builds your React/Vite project
+  command = "npm run build"
+  # This is where Vite puts the finished files
+  publish = "dist"
+
+[[redirects]]
+  # This is CRITICAL for React apps to handle page refreshes
+  from = "/*"
+  to = "/index.html"
+  status = 200

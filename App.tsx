@@ -4,51 +4,56 @@ import ChatBubble from './components/ChatBubble';
 import { generateBhashaResponse } from './services/ai'; 
 import { Message } from './types';
 
+// State interfaces for the multi-AI health monitor
+interface AIStatus {
+  state: string;
+  timer: number;
+}
+
+interface PoolStatus {
+  groq: AIStatus;
+  deepseek: AIStatus;
+  tavily: AIStatus;
+}
+
 const App: React.FC = () => {
   const [messages, setMessages] = useState<Message[]>([
     {
       id: 'welcome',
       role: 'assistant',
-      content: "Namaste Chote! 🙏 Main tera **Master Orchestrator** hoon. Aaj kya ukhadna hai?",
+      content: "Namaste Chote! 🙏 Main tera **CodeBhasha** Master hoon. Aaj kya ukhadna hai?",
       timestamp: Date.now(),
     }
   ]);
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   
-  // Real-time API status state with wait timer
-  const [apiStatus, setApiStatus] = useState({
-    groq: 'Ready',
-    deepseek: 'Ready',
-    tavily: 'Ready',
-    waitTime: 0
+  const [apiPool, setApiPool] = useState<PoolStatus>({
+    groq: { state: 'Ready', timer: 0 },
+    deepseek: { state: 'Ready', timer: 0 },
+    tavily: { state: 'Ready', timer: 0 }
   });
   
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Auto-scroll to bottom on new messages
   useEffect(() => { 
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' }); 
   }, [messages, isLoading]);
 
-  /**
-   * LIVE TIMER LOGIC: 
-   * Updates the countdown in the header every second automatically.
-   */
   useEffect(() => {
-    let timer: NodeJS.Timeout;
-    if (apiStatus.waitTime > 0) {
-      timer = setInterval(() => {
-        setApiStatus(prev => ({
-          ...prev,
-          waitTime: prev.waitTime - 1
-        }));
-      }, 1000);
-    }
-    return () => clearInterval(timer);
-  }, [apiStatus.waitTime]);
+    const interval = setInterval(() => {
+      setApiPool(prev => {
+        const next = { ...prev };
+        if (next.groq.timer > 0) next.groq.timer--;
+        if (next.deepseek.timer > 0) next.deepseek.timer--;
+        if (next.tavily.timer > 0) next.tavily.timer--;
+        return next;
+      });
+    }, 1000);
+    return () => clearInterval(interval);
+  }, []);
 
   const handleSend = async (overridePrompt?: string) => {
     const textToSend = overridePrompt || input;
@@ -75,11 +80,8 @@ const App: React.FC = () => {
           content: m.content 
         }));
 
-      // Capturing both content and worker status from ai.ts
       const result = await generateBhashaResponse(textToSend, history);
-      
-      // Update UI colors and timer instantly
-      setApiStatus(result.status);
+      setApiPool(result.status);
       
       setMessages(prev => [...prev, {
         id: Date.now().toString(),
@@ -88,7 +90,7 @@ const App: React.FC = () => {
         timestamp: Date.now(),
       }]);
     } catch (error) {
-      console.error("Bhai, chat error:", error);
+      console.error("Critical System Error:", error);
     } finally {
       setIsLoading(false);
     }
@@ -106,69 +108,104 @@ const App: React.FC = () => {
   return (
     <div className="flex h-screen bg-slate-50 overflow-hidden font-sans">
       <Sidebar onSelectTopic={(topic) => handleSend(`Bhai, mujhe ${topic} ke baare mein samjha.`)} />
+      
       <main className="flex-1 flex flex-col relative">
-        <header className="h-24 px-8 flex items-center justify-between border-b border-slate-200 bg-white shadow-sm">
-          <div className="flex flex-col gap-1">
-            <span className="text-sm font-black text-slate-800 tracking-tight uppercase">Orchestrator Mode</span>
-            <div className="flex items-center gap-3">
-               {/* Color-Coded Status Badges */}
-               <div className={`text-[10px] font-bold px-2 py-0.5 rounded border ${apiStatus.groq === 'Active' ? 'bg-green-50 text-green-700 border-green-200' : 'bg-red-50 text-red-700 border-red-200'}`}>
-                 GROQ: {apiStatus.groq}
-               </div>
-               <div className={`text-[10px] font-bold px-2 py-0.5 rounded border ${apiStatus.deepseek === 'Active' ? 'bg-blue-50 text-blue-700 border-blue-200' : 'bg-orange-50 text-orange-700 border-orange-200'}`}>
-                 DEEPSEEK: {apiStatus.deepseek}
-               </div>
-               <div className={`text-[10px] font-bold px-2 py-0.5 rounded border ${apiStatus.tavily === 'Active' ? 'bg-purple-50 text-purple-700 border-purple-200' : 'bg-gray-50 text-gray-700 border-gray-200'}`}>
-                 TAVILY: {apiStatus.tavily}
-               </div>
+        <header className="h-32 px-8 flex items-center justify-between border-b border-slate-200 bg-white shadow-sm overflow-x-auto">
+          <div className="flex flex-col gap-2 min-w-fit">
+            <span className="text-xs font-black text-slate-800 tracking-tighter uppercase">CodeBhasha Control Center</span>
+            <div className="flex gap-4">
+              {/* FIXED: Casting Object.entries for Type Safety */}
+              {(Object.entries(apiPool) as [keyof PoolStatus, AIStatus][]).map(([name, data]) => (
+                <div 
+                  key={name} 
+                  className={`p-3 rounded-xl border w-44 transition-all flex flex-col justify-between ${
+                    data.timer > 0 
+                    ? 'border-orange-200 bg-orange-50/50 shadow-inner' 
+                    : 'border-emerald-200 bg-emerald-50/50'
+                  }`}
+                >
+                  <div className="flex justify-between items-center mb-1">
+                    <span className="text-[10px] font-black uppercase text-slate-400">{name} Engine</span>
+                    <div className={`h-2 w-2 rounded-full ${
+                      data.timer > 0 ? 'bg-orange-500 animate-pulse' : 'bg-emerald-500 shadow-sm'
+                    }`} />
+                  </div>
+                  
+                  <div className="text-[11px] font-bold text-slate-700 truncate">
+                    {data.timer > 0 ? `Rate Limit: ${data.timer}s` : data.state}
+                  </div>
 
-               {/* Live Countdown Timer */}
-               {apiStatus.waitTime > 0 && (
-                 <div className="text-[10px] font-black text-orange-600 bg-orange-100 px-2 py-0.5 rounded animate-pulse">
-                   READY IN: {apiStatus.waitTime}s
-                 </div>
-               )}
+                  {data.state.includes('Backup') && (
+                    <div className="text-[9px] mt-1 font-black text-indigo-600 uppercase tracking-tighter">
+                      ⚡ Failover Active
+                    </div>
+                  )}
+                </div>
+              ))}
             </div>
           </div>
-          <span className="text-[11px] font-bold text-slate-400 uppercase tracking-widest bg-slate-100 px-3 py-1 rounded-full">
-            {isLoading ? 'Judge is evaluating agents...' : 'Verified by Senior'}
-          </span>
+
+          <div className="hidden md:flex flex-col items-end">
+            <span className="text-[10px] font-black text-slate-400 uppercase">System Integrity</span>
+            <span className="text-xs font-bold text-slate-700 bg-slate-100 px-3 py-1 rounded-full mt-1">
+              {isLoading ? 'Processing Pool...' : 'Verified & Secure'}
+            </span>
+          </div>
         </header>
 
-        <div className="flex-1 overflow-y-auto p-4 md:p-8 space-y-6 bg-slate-50/50">
+        <div className="flex-1 overflow-y-auto p-4 md:p-8 space-y-6 bg-[#F8FAFC]">
           {messages.map((msg) => <ChatBubble key={msg.id} message={msg} />)}
           <div ref={chatEndRef} />
         </div>
 
-        <div className="p-4 md:p-10 pt-2 bg-white">
+        <div className="p-4 md:p-10 pt-2 bg-white border-t border-slate-100">
           {selectedImage && (
-            <div className="max-w-4xl mx-auto mb-2 px-4">
-              <div className="relative inline-block">
-                <img src={selectedImage} alt="Preview" className="h-20 w-20 object-cover rounded-lg border-2 border-indigo-500 shadow-md" />
-                <button onClick={() => setSelectedImage(null)} className="absolute -top-2 -right-2 bg-red-500 text-white rounded-full p-1 text-xs hover:bg-red-600">✕</button>
+            <div className="max-w-4xl mx-auto mb-3 px-4">
+              <div className="relative inline-block group">
+                <img src={selectedImage} alt="Preview" className="h-24 w-24 object-cover rounded-xl border-4 border-white shadow-lg" />
+                <button 
+                  onClick={() => setSelectedImage(null)} 
+                  className="absolute -top-3 -right-3 bg-red-500 text-white rounded-full p-1.5 text-xs shadow-md transform group-hover:scale-110 transition-transform"
+                >
+                  ✕
+                </button>
               </div>
             </div>
           )}
 
-          <div className="max-w-4xl mx-auto bg-white rounded-[2.5rem] shadow-2xl border-2 border-slate-200 p-3 relative flex items-center gap-3">
+          <div className="max-w-4xl mx-auto bg-white rounded-[2.5rem] shadow-2xl border-2 border-slate-200 p-3 relative flex items-center gap-2 focus-within:border-indigo-500 transition-colors">
             <input type="file" ref={fileInputRef} onChange={handleFileChange} className="hidden" accept="image/*" />
-            <button onClick={() => fileInputRef.current?.click()} className="p-4 text-slate-400 hover:text-indigo-600 transition-all text-xl">📎</button>
+            <button 
+              onClick={() => fileInputRef.current?.click()} 
+              className="p-4 text-slate-400 hover:text-indigo-600 transition-all text-xl"
+            >
+              📎
+            </button>
+            
             <input
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && handleSend()}
-              placeholder="Bhai se doubt pucho..."
-              className="flex-1 px-4 py-3 text-[16px] text-slate-700 bg-transparent focus:outline-none font-bold placeholder:text-slate-300"
+              placeholder="Logic ya code ka doubt pucho..."
+              className="flex-1 px-4 py-3 text-[16px] text-slate-700 bg-transparent focus:outline-none font-medium placeholder:text-slate-300"
             />
+            
             <button 
               onClick={() => handleSend()} 
               disabled={isLoading} 
-              className={`px-8 py-4 rounded-3xl font-black uppercase tracking-tight shadow-xl transition-all ${isLoading ? 'bg-slate-200 text-slate-400 cursor-not-allowed' : 'bg-indigo-600 text-white hover:bg-indigo-700 active:scale-95'}`}
+              className={`px-8 py-4 rounded-3xl font-black uppercase tracking-tight shadow-xl transition-all ${
+                isLoading 
+                ? 'bg-slate-100 text-slate-400 cursor-wait' 
+                : 'bg-indigo-600 text-white hover:bg-indigo-700 hover:shadow-indigo-200 active:scale-95'
+              }`}
             >
-              {isLoading ? 'Thinking...' : 'Ukhadte Hain'}
+              {isLoading ? 'Computing...' : 'Doubt Clear Kar'}
             </button>
           </div>
+          <p className="text-center text-[10px] text-slate-400 mt-4 font-bold uppercase tracking-widest">
+            CodeBhasha Multi-Agent Architecture • SVNIT Verified
+          </p>
         </div>
       </main>
     </div>
